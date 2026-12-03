@@ -20,6 +20,7 @@ REROUTE_STUCK_DELAY=${REROUTE_STUCK_DELAY:-60}
 # options
 UPDATE=
 REPO_ELASTIC=elasticsearch
+RPM_ELASTICSEARCH=elasticsearch
 REBOOT=
 DRY_RUN=1
 BATCH=
@@ -57,7 +58,10 @@ Rolling restart of Elasticsearch cluster nodes.
 
 Options:
     --update                Run dnf update of elasticsearch before restart
-    --repo-elastic          YUM repository used to update elasticsearch
+    --repo-elastic REPO     YUM repository used to update elasticsearch;
+                            Default: $REPO_ELASTIC
+    --rpm-elasticsearch RPM Elasticsearch package given to dnf update
+                            Default: $RPM_ELASTICSEARCH
     --reboot                Reboot the node instead of just restarting the
                             elasticsearch service. With --update, the reboot
                             happens after the dnf update. The launcher node
@@ -413,7 +417,8 @@ function process_node() {
             # fake term to follow yum progress
             function faketerm() { local cmd=( dnf  "$@" ); script -efqc "${*@Q}"; } 
             faketerm dnf -y --setopt install_weak_deps=0 --disablerepo=\* \
-                --enablerepo='"$REPO_ELASTIC"' update elasticsearch
+                '"${REPO_ELASTIC:+--enablerepo=${REPO_ELASTIC@Q}}"' \
+                update '"${RPM_ELASTICSEARCH@Q}"'
         '
         (( $? == 0 )) || { error "$name: Failed to update elasticsearch"; return 1; }
     fi
@@ -451,6 +456,7 @@ while (( $# > 0 )); do
     case "$1" in
         --update) UPDATE=1 ;;
         --repo-elastic) REPO_ELASTIC=$2; shift ;;
+        --rpm-elasticsearch) RPM_ELASTICSEARCH=$2; shift ;;
         --reboot) REBOOT=1 ;;
         --no-dry-run) DRY_RUN= ;;
         --batch) BATCH=1 ;;
