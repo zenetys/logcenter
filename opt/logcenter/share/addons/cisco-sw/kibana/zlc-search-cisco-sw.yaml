@@ -1,37 +1,41 @@
 attributes:
-  columns:
-    - host.name
-    - cisco.facility
-    - log.level
-    - cisco.mnemonic
-    - message
   description: ""
-  grid:
-    columns:
-      '@timestamp':
-        width: 245
-      cisco.facility:
-        width: 136
-      cisco.mnemonic:
-        width: 203
-      host.name:
-        width: 161
-      log.level:
-        width: 83
-  headerRowHeight: 0
-  hideChart: false
-  isTextBasedQuery: false
-  kibanaSavedObjectMeta:
-    searchSourceJSON: '{"query":{"query":"","language":"kuery"},"filter":[],"indexRefName":"kibanaSavedObjectMeta.searchSourceJSON.index"}'
-  rowHeight: -1
-  sort:
-    - - '@timestamp'
-      - desc
-  timeRestore: false
+  tabs:
+    - attributes:
+        columns:
+          - host.name
+          - cisco.facility
+          - log.level
+          - cisco.mnemonic
+          - message
+        grid:
+          columns:
+            '@timestamp':
+              width: 245
+            cisco.facility:
+              width: 136
+            cisco.mnemonic:
+              width: 203
+            host.name:
+              width: 161
+            log.level:
+              width: 83
+        headerRowHeight: 0
+        hideChart: false
+        isTextBasedQuery: false
+        kibanaSavedObjectMeta:
+          searchSourceJSON: '{"query":{"query":"","language":"kuery"},"filter":[],"indexRefName":"kibanaSavedObjectMeta.searchSourceJSON.index"}'
+        rowHeight: -1
+        sort:
+          - - '@timestamp'
+            - desc
+        timeRestore: false
+        usesAdHocDataView: false
+      id: bb9e4f16-99d9-4010-acd1-38ae19df9a8b
+      label: Untitled
   title: Listing cisco switches
-  usesAdHocDataView: false
 coreMigrationVersion: 8.8.0
-created_at: "2024-05-30T13:37:40.645Z"
+created_at: "2026-12-03T21:59:40.657Z"
 id: 3d9836bb-c45c-49bc-ac8d-04b2c3d6a903
 managed: false
 references:
@@ -48,9 +52,9 @@ references:
     name: tag-ref-c2673883-923a-44f7-91a7-cf3a0d6e6c95
     type: tag
 type: search
-typeMigrationVersion: 10.2.0
-updated_at: "2024-05-30T13:37:40.645Z"
-version: WzE2MjYsN10=
+typeMigrationVersion: 10.13.0
+updated_at: "2026-12-03T21:59:40.657Z"
+version: WzEwNjIzLDI2XQ==
 ---
 excludedObjects: []
 excludedObjectsCount: 0
