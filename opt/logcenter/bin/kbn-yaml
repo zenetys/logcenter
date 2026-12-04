@@ -1,0 +1,110 @@
+#!/bin/bash
+
+PROGNAME=${0##*/}
+
+function exit_usage() {
+    local status=${1:-0}
+    [[ $status != 0 ]] && exec >&2
+    echo "\
+Usage: $PROGNAME [OPTION...] FILE-YAML...
+Convert JSON embedded as strings in *JSON keys of yaml files (eg. kibana
+saved objects: panelsJSON, optionsJSON, searchSourceJSON) to plain yaml,
+or the reverse with -r
+
+Without -i, the result is written on stdout. Use - to read stdin.
+
+Available options:
+    -r, --reverse           Convert yaml values back to JSON strings
+    -i, --in-place          Rewrite the files, only when changed
+    -S, --sort-keys         Sort keys recursively, like jq -S
+    -h, --help              Display this help
+"
+    exit "$status"
+}
+
+function info() {
+    echo "$PROGNAME: $*" >&2
+}
+
+# Values of keys ending in JSON that look like a JSON object or array are
+# decoded, then printed in block style rather than JSON-like flow style.
+YQ_TO_YAML='
+    (.. | select(key == "*JSON" and tag == "!!str" and test("^\s*[\[{]"))) |=
+        (from_json | ... style="")
+'
+
+# Map or sequence values of keys ending in JSON are encoded to compact
+# JSON strings, as kibana stores them.
+YQ_TO_JSON='
+    (.. | select(key == "*JSON" and (tag == "!!map" or tag == "!!seq"))) |=
+        (to_json(0) | . style="")
+'
+
+YQ_SORT='sort_keys(..)'
+
+# $1: input file, yaml
+# stdout: converted yaml
+function yamilize() {
+    local expr
+    # Keys are sorted while they are still yaml: after the conversion to
+    # yaml, or before the conversion to JSON strings.
+    if [[ -n $REVERSE ]]; then
+        expr="${SORT_KEYS:+$YQ_SORT |} $YQ_TO_JSON"
+    else
+        expr="$YQ_TO_YAML ${SORT_KEYS:+| $YQ_SORT}"
+    fi
+    yq "$expr" "$1"
+}
+
+# $1: input file, yaml
+function do_file() {
+    local input=$1; shift
+
+    if [[ $input == - ]]; then
+        input=/dev/stdin
+    fi
+    if [[ -z $IN_PLACE || $input == /dev/stdin ]]; then
+        yamilize "$input"
+        return
+    fi
+
+    yamilize "$input" > "$TMP" || return 1
+    if cmp -s "$TMP" "$input"; then
+        info "Unchanged $input"
+        return 0
+    fi
+    info "Rewrite $input"
+    # Redirection keeps the file mode and follows symlinks.
+    cat "$TMP" > "$input"
+}
+
+REVERSE=
+IN_PLACE=
+SORT_KEYS=
+args=()
+while (( $# > 0 )); do
+    case "$1" in
+        -r|--reverse) REVERSE=1 ;;
+        -i|--in-place) IN_PLACE=1 ;;
+        -S|--sort-keys) SORT_KEYS=1 ;;
+        -h|--help) exit_usage 0 ;;
+        --) shift; break ;;
+        -) args+=( "$1" ) ;;
+        -*) exit_usage 1 ;;
+        *) args+=( "$1" ) ;;
+    esac
+    shift
+done
+args+=( "$@" )
+(( ${#args[@]} > 0 )) || exit_usage 1
+
+if [[ -n $IN_PLACE ]]; then
+    TMP=$(mktemp) || exit 1
+    trap 'rm -f -- "$TMP"' EXIT
+fi
+
+ret=0
+for i in "${args[@]}"; do
+    do_file "$i" || ret=1
+done
+exit "$ret"
