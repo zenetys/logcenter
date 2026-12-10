@@ -111,7 +111,7 @@ reduce .[] as $i (
     {};
     $i._id as $id |
     $i._index as $index |
-    (try (($i.sort |first) / 1000) catch null) as $ts |
+    ($i.sort[0] |if type == "number" then . / 1000 else null end) as $ts |
     $i._source as $doc |
     if ($id == null or $index == null or $ts == null or $doc.dnsmasq.serial == null or
         $doc.source.ip == null or $doc.source.port == null) then empty else . end |
