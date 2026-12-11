@@ -1,0 +1,18 @@
+[Unit]
+Description=logcenter dnsmasq-join
+After=network.target
+
+[Service]
+Type=exec
+Environment=MASTER_ONLY=1
+Environment=QUIET=1
+Environment=SLEEP_TIME=10
+EnvironmentFile=-/etc/sysconfig/dnsmasq-join
+ExecStart=/bin/bash -c 'trap "exit 0" TERM; while :; do /opt/logcenter/libexec/dnsmasq-join; read -rt "$SLEEP_TIME" <> <(:); done'
+KillMode=mixed
+TimeoutStopSec=120
+Restart=on-failure
+SyslogIdentifier=dnsmasq-join
+
+[Install]
+WantedBy=multi-user.target
