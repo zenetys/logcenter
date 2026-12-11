@@ -41,7 +41,7 @@ MAX_BYTES=$(( 10*1024*1024 ))
 
 while (( $# > 0 )); do
     case "$1" in
-        -r|--refesh) REFRESH=1 ;;
+        -r|--refresh) REFRESH=1 ;;
         -e|--es-errors) ES_ERRORS=$2; shift ;;
         -d|--datastream) ACTION=create ;;
         -rt|--read-timeout) READ_TIMEOUT=$2; shift ;;
