@@ -55,7 +55,6 @@ function es-curl() {
 
     curl_opts=(
         -sS --connect-timeout "${ES_CURL_CONNECT_TIMEOUT:-10}"
-        ${ES_API_KEY:+-H "Authorization: ApiKey $ES_API_KEY"}
         ${ES_USER:+-u "${ES_USER}${ES_PASS:+:$ES_PASS}"}
     )
 
@@ -102,7 +101,8 @@ function es-curl() {
 
     cmd=( "${curl_bin:-curl}" "${curl_opts[@]}" "${ES_CURL_OPTS[@]}" "$@" "$url" )
     [[ -n $ES_DEBUG ]] && echo "DEBUG: es-curl: ${cmd[*]@Q}" >&2
-    "${cmd[@]}"
+    # The API key goes through a pipe, not argv, so ps cannot show it.
+    "${cmd[@]}" ${ES_API_KEY:+-H @<(printf 'Authorization: ApiKey %s\n' "$ES_API_KEY")}
 }
 
 function kbn-curl() {
