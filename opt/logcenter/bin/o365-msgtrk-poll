@@ -121,7 +121,7 @@ function get_access_token() {
             --data-urlencode "grant_type=client_credentials" \
             --data-urlencode "client_id=${O365_APPLICATION_ID}" \
             --data-urlencode "client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer" \
-            --data-urlencode "client_assertion=${jwt_assertion}" \
+            --data-urlencode "client_assertion@"<(printf %s "$jwt_assertion") \
             --data-urlencode "scope=https://graph.microsoft.com/.default" \
             -o "${O365_TMPDIR}/get_access_token_response.json")
         if [[ "$http_code" != "200" ]]; then
@@ -161,7 +161,7 @@ function o365_auth_curl() {
     local access_token=$REPLY
 
     REPLY=$(curl "$@" -sS -w '%{http_code}' \
-        -H "Authorization: Bearer ${access_token}" \
+        -H @<(printf 'Authorization: Bearer %s\n' "$access_token") \
         -o "${O365_TMPDIR}/curl_response.json")
     if [[ $REPLY == 401 ]]; then
         if [[ -n $__AUTH_RETRY ]]; then
