@@ -63,16 +63,25 @@ ACTION=${ACTION:-${3:-index}}
 
 has_read=
 has_error=
+partial=
 
 trap 'rm -f "$TEMP_FILE"' EXIT
 
 while read -r; do
     has_read=1
+    # complete the line cut by the read timeout of the previous batch
+    REPLY="${partial}${REPLY}"
+    partial=
     {
         echo "{\"$ACTION\": {}}"
         echo "$REPLY"
         bytes=$(( ${#REPLY} + 1 + 9 + ${#ACTION} ))
-        while read -r ${READ_TIMEOUT:+-t "$READ_TIMEOUT"}; do
+        while :; do
+            read -r ${READ_TIMEOUT:+-t "$READ_TIMEOUT"} || {
+                # on timeout, REPLY holds the beginning of a line
+                (( $? > 128 )) && partial=$REPLY
+                break
+            }
             echo "{\"$ACTION\": {}}"
             echo "$REPLY"
             (( bytes += (${#REPLY} + 1 + 9 + ${#ACTION}) ))
@@ -96,7 +105,8 @@ END{ for (i in error) printf("{\"data\":%s,\"result\":%s}\n", data[i], error[i])
     ps=${PIPESTATUS[*]}
     [[ -z ${ps//[0 ]} ]] || has_error=1
     [[ -f "$ES_ERRORS" && ! -s "$ES_ERRORS" ]] && rm "$ES_ERRORS"
-done < <(jq -Mc . < "$DATA")
+# jq --unbuffered: needed for the read timeout
+done < <(jq -Mc --unbuffered . < "$DATA")
 
 [[ -z $has_read ]] && exit 2
 [[ -n $has_error ]] && exit 3
