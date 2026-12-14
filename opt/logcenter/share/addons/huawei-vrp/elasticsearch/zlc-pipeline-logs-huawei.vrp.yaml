@@ -17,10 +17,11 @@ processors:
   # kv1
   # fields separated by colon ","
   # key and value separated by equal "="
+  # (?m) lets "." match newlines, \z anchors at the end of the message
   - grok:
       field: huawei.message
       patterns:
-          - '%{DATA:huawei.message}\(%{GREEDYDATA:_.kv1}\)\s*$'
+          - '(?m)%{DATA:huawei.message}\(%{GREEDYDATA:_.kv1}\)\s*\z'
       ignore_failure: true
       ignore_missing: true
   - kv:
@@ -29,6 +30,8 @@ processors:
       target_field: huawei.data
       field_split: '(?:([\s,]*$|,\s*(?=[\w _-]+=)))'
       value_split: '='
+      # an empty key would write huawei.data itself
+      exclude_keys: ['']
       strip_brackets: true
       trim_key: " \r\n\t()"
       trim_value: " \r\n\t"
@@ -38,11 +41,12 @@ processors:
   # kv2
   # fields separated by semicolon ";"
   # key and value separated by colon ":"
+  # (?m) lets "." match newlines, \z anchors at the end of the message
   - grok:
       if: ctx._?.kv1 == null
       field: huawei.message
       patterns:
-          - '%{PREFIX:huawei.message}%{GREEDYDATA:_.kv2}\s*$'
+          - '(?m)%{PREFIX:huawei.message}%{GREEDYDATA:_.kv2}\s*\z'
       pattern_definitions:
           UCSTRING: '[A-Z0-9_]+'
           PREFIX: '%{DATA}\[%{UCSTRING}\]'
@@ -59,6 +63,8 @@ processors:
       target_field: huawei.data
       field_split: '(?:([\s;]*$|;\s*(?=[\w _-]+(\([^):]+\))?:)))'
       value_split: ':'
+      # an empty key would write huawei.data itself
+      exclude_keys: ['']
       strip_brackets: true
       trim_key: " \r\n\t()"
       trim_value: " \r\n\t"
@@ -123,6 +129,20 @@ processors:
               }
               return seconds;
           }
+          // decode numeric character references only (&#x2F; &#13;),
+          // named ones like &lt; are kept to leave XML content valid
+          String decodeNumEntities(String input) {
+              return input.replaceAll(/&#(x[0-9a-fA-F]+|[0-9]+);/, m -> {
+                  def n = m.group(1);
+                  int cp = n.startsWith('x') ? Integer.parseInt(n.substring(1), 16) : Integer.parseInt(n);
+                  return new StringBuilder().appendCodePoint(cp).toString();
+              });
+          }
+
+          // data keys, after sanitization, whose value is never split to an array
+          def noSplitKeys = ['LogContent'];
+          // data keys, after sanitization, whose value gets numeric entities decoded
+          def decodeEntitiesKeys = ['LogContent'];
 
           if (ctx._?.kv1 != null)
               ctx.huawei.raw_data = ctx._?.kv1;
@@ -138,6 +158,10 @@ processors:
                   def v = entry.getValue();
                   if (v == null)
                       continue;
+                  if (decodeEntitiesKeys.contains(k)) {
+                      try { v = decodeNumEntities(v); }
+                      catch (Exception e) {}
+                  }
 
                   // note: those IP fields must match in dynamic mapping rules
                   if ((k.endsWith('Ip') || k.endsWith('IpAddress') || k.endsWith('RDSIP') ||
@@ -161,7 +185,7 @@ processors:
                       try { v = normMac(v); }
                       catch (Exception e) {}
                   }
-                  else {
+                  else if (!noSplitKeys.contains(k)) {
                       def a = new ArrayList();
                       if (v.contains(';')) {
                           for (x in v.splitOnToken(';')) {
