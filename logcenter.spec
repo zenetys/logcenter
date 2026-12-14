@@ -1,12 +1,20 @@
 %{!?logcenter_version: %define logcenter_version 1.0.0}
 #define logcenter_revision HEAD
 
+%if 0%{?rhel} == 8
+%define _unforced_deps_lua_zlib lua53z-zlib
+%else
+%define _unforced_deps_lua_zlib lua54z-zlib
+%endif
+
 %define unforced_deps \
     bind-utils \
     gawk \
     jq \
     lua \
     lua-json \
+    lua-socket \
+    %{_unforced_deps_lua_zlib} \
     openssl \
     rsyslog8z \
     rsync \
