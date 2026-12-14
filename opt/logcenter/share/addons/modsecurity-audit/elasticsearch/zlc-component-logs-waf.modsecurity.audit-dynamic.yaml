@@ -1,0 +1,64 @@
+version: 1
+template:
+  mappings:
+    dynamic_templates:
+
+      - modsecurity_force_keyword:
+          path_match:
+            - 'modsecurity.messages.data.id'
+          match_mapping_type: [ string, long ]
+          mapping:
+            type: keyword
+            ignore_above: 1024
+
+      - modsecurity_byte:
+          path_match:
+            - 'modsecurity.messages.data.severity'
+            - 'modsecurity.messages.data.maturity'
+            - 'modsecurity.messages.data.accuracy'
+          match_mapping_type: long
+          mapping:
+            type: byte
+
+      - modsecurity_text:
+          path_match:
+            - 'modsecurity.messages.error_message'
+          match_mapping_type: string
+          mapping:
+            type: match_only_text
+
+      - modsecurity_keyword_and_text:
+          path_match:
+            - 'modsecurity.messages.message'
+            - 'modsecurity.messages.data.msg'
+          match_mapping_type: string
+          mapping:
+            type: keyword
+            ignore_above: 1024
+            fields:
+              text:
+                type: match_only_text
+
+      - modsecurity_wildcard:
+          path_match:
+            - 'modsecurity.messages.data.data'
+          match_mapping_type: string
+          mapping:
+            type: wildcard
+
+      - modsecurity_not_indexed:
+          path_match:
+            - 'modsecurity.messages.data.raw'
+          match_mapping_type: string
+          mapping:
+            type: keyword
+            index: false
+            doc_values: false
+
+      - modsecurity_flattened:
+          path_match:
+            - 'modsecurity.transaction.request.headers'
+          match_mapping_type: object
+          mapping:
+            type: flattened
+            ignore_above: 8191

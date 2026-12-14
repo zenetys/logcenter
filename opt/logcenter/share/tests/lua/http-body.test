@@ -1,0 +1,34 @@
+#!/bin/bash
+lua_dir=${ZLC_CONFIG_DIR_SYSTEM:-/opt/logcenter/lib/rsyslog}/lua
+[[ -r $lua_dir/lib/http-body.lua ]] || { echo 'lib/http-body.lua read error' >&2; exit 1; }
+lua - "$lua_dir" <<'EOF'
+package.path = arg[1] .. '/?.lua;' .. package.path
+local body = require('lib.http-body')
+local FORM = 'application/x-www-form-urlencoded; charset=UTF-8'
+local a511 = ('a'):rep(511)
+local cases = {
+    -- name, data, content type, expected
+    { 'nil', nil, nil, nil },
+    { 'empty', '', nil, nil },
+    { 'blank', ' \r\n\t', nil, nil },
+    { 'short', 'hello', nil, 'hello' },
+    { 'cut', ('a'):rep(600), nil, ('a'):rep(512) .. '<truncated>' },
+    { 'cut in a character', a511 .. 'é' .. ('b'):rep(10), nil, a511 .. '<truncated>' },
+    { 'latin-1', 'caf\233 cr\232me', nil, 'café crème' },
+    { 'form', 'user=jdoe&Password=s3cret&remember=1', FORM,
+      'user=jdoe&Password=removed_by_parser&remember=1' },
+    { 'form, password first', 'password=s3cret', FORM, 'password=removed_by_parser' },
+    { 'form, password cut', ('a'):rep(500) .. '&password=secretsecret', FORM,
+      ('a'):rep(500) .. '&password=removed_by_parser<truncated>' },
+    { 'not a form', 'password=s3cret', 'application/json', 'password=s3cret' },
+}
+local failed = 0
+for _, c in ipairs(cases) do
+    local got = body.content(c[2], c[3])
+    if got ~= c[4] then
+        failed = failed + 1
+        print(string.format('%s: got %q, expected %q', c[1], tostring(got), tostring(c[4])))
+    end
+end
+os.exit(failed == 0)
+EOF
