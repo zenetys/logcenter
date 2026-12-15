@@ -37,5 +37,6 @@ trap on_exit EXIT
 
 for i in *.list; do
     name=${i%.list}
-    run ./test "$name.rb" "$name.list" "$name.expect"
+    rbname=${name%~*}
+    run ./test "$rbname.rb" "$name.list" "$name.expect"
 done

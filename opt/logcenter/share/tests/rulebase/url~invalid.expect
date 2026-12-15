@@ -1,0 +1,10 @@
+{"domain":"www.acme.com","originalmsg":"http://www.acme.com:65536/","path":":65536/","scheme":"http"}
+{"domain":"www.acme.com","originalmsg":"http://www.acme.com:70000/home","path":":70000/home","scheme":"http"}
+{"domain":"www.acme.com","originalmsg":"http://www.acme.com:/home","path":":/home","scheme":"http"}
+{"domain":"www.acme.com","originalmsg":"http://www.acme.com:abc/home","path":":abc/home","scheme":"http"}
+{"domain":"www.acme.com","originalmsg":"www.acme.com:80x","path":"x","port":80}
+{"domain":"","originalmsg":"://www.acme.com/","path":"://www.acme.com/"}
+{"domain":"javascript","originalmsg":"javascript:alert(1)","path":":alert(1)"}
+{"domain":"user","originalmsg":"http://user:pa:ss@www.acme.com/","path":":pa:ss@www.acme.com/","scheme":"http"}
+{"domain":"[","originalmsg":"http://[::1","path":"::1","scheme":"http"}
+{"domain":"[zz","originalmsg":"http://[zz::1]/","path":"::1]/","scheme":"http"}
