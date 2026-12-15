@@ -1,0 +1,10 @@
+http://www.acme.com:65536/
+http://www.acme.com:70000/home
+http://www.acme.com:/home
+http://www.acme.com:abc/home
+www.acme.com:80x
+://www.acme.com/
+javascript:alert(1)
+http://user:pa:ss@www.acme.com/
+http://[::1
+http://[zz::1]/
