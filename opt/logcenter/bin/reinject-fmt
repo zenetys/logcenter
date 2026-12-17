@@ -387,10 +387,12 @@ function process(line)
     local src_host = vars.src_host or DEFAULT.src_host or hostname
     local received = vars.received or DEFAULT.received
     local rj_id = vars.rj_id or DEFAULT.rj_id
+    local client_id = vars.client_id or DEFAULT.client_id
     if src_ip then sd_zlc = sd_zlc..' srcIp="'..src_ip..'"' end
     if src_host then sd_zlc = sd_zlc..' srcHost="'..src_host..'"' end
     if received then sd_zlc = sd_zlc..' timeReceived="'..received..'"' end
     if rj_id then sd_zlc = sd_zlc..' rjId="'..rj_id..'"' end
+    if client_id then sd_zlc = sd_zlc..' clientId="'..client_id..'"' end
 
     local sd = (vars.sd or '')
     if sd_zlc ~= '' then sd = sd..'[zlc@0'..sd_zlc..']' end
