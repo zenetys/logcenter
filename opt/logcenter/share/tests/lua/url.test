@@ -1,0 +1,57 @@
+#!/bin/bash
+set -o pipefail
+if [[ $1 == -h || $1 == --help ]]; then
+    echo "Usage: ${0##*/} [list [expect]]"
+    echo "Without list: url.list and url~invalid.list of this directory."
+    exit 1
+fi
+dir=${0%/*}
+lua_dir=${ZLC_CONFIG_DIR_SYSTEM:-/opt/logcenter/lib/rsyslog}/lua
+[[ -r $lua_dir/lib/url.lua ]] || { echo 'lib/url.lua read error' >&2; exit 1; }
+# Call url.parse() on each line of the list and print its result as JSON,
+# with the line in originalmsg. A nil result gives the line in
+# unparsed-data, like lognormalizer does when no rule matches.
+lua_code='
+package.path = arg[1] .. "/?.lua;" .. package.path
+local url = require("lib.url")
+local json = require("json")
+for line in io.lines() do
+    local t = url.parse(line) or { ["unparsed-data"] = line }
+    t.originalmsg = line
+    print(json.encode(t))
+end'
+function cat_file() {
+    case "${1##*.}" in
+        xz) xzcat "$1" ;;
+        gz) zcat "$1" ;;
+        *) cat "$1" ;;
+    esac
+}
+function parse() {
+    cat_file "$1" |
+        lua -e "$lua_code" /dev/null "$lua_dir" |
+        jq -Sc
+}
+function check() {
+    local list=$1 expect=${2:-${1%.*}.expect}
+    [[ -r $list ]] || { echo "$list: read error" >&2; return 1; }
+    if [[ -n $TEST_DUMP ]]; then
+        parse "$list"
+        return
+    fi
+    [[ -r $expect ]] || { echo "$expect: read error" >&2; return 1; }
+    if [[ -n $TEST_EXPLAIN ]]; then
+        diff -u <(cat_file "$expect" |jq) <(parse "$list" |jq)
+    else
+        diff -u <(cat_file "$expect") <(parse "$list")
+    fi
+}
+if (( $# )); then
+    check "$@"
+else
+    status=0
+    for list in "$dir/url.list" "$dir/url~invalid.list"; do
+        check "$list" || status=1
+    done
+    exit $status
+fi
