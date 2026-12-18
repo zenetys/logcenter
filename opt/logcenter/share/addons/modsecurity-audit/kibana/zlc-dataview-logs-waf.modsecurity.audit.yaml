@@ -1,0 +1,25 @@
+attributes:
+  allowHidden: false
+  fieldAttrs: '{"event.type":{"count":2},"host.name":{"count":1},"http.request.method":{"count":1},"log.level":{"count":1},"message":{"count":2},"rule.id":{"count":1},"rule.name":{"count":1},"source.ip":{"count":1},"url.domain":{"count":5},"url.full":{"count":1},"url.path":{"count":1},"http.request.body.bytes":{"count":0}}'
+  fieldFormatMap: '{"event.type":{"id":"color","params":{"fieldType":"string","colors":[{"range":"min:max","regex":"denied","text":"#000000","background":"#FFA0A0","boolean":"true"},{"range":"min:max","regex":"allowed","text":"#000000","background":"#8EFF90","boolean":"true"}]}},"http.request.body.bytes":{"id":"bytes","params":{}}}'
+  fields: '[]'
+  name: logs-waf.modsecurity.audit-zlc
+  runtimeFieldMap: '{}'
+  sourceFilters: '[]'
+  timeFieldName: '@timestamp'
+  title: logs-waf.modsecurity.audit-zlc,logs-waf.modsecurity.audit-zlc.*
+coreMigrationVersion: 8.8.0
+created_at: "2026-12-17T17:13:42.649Z"
+id: 6c92c401-b176-4047-97ec-32b99414685a
+managed: false
+references: []
+type: index-pattern
+typeMigrationVersion: 8.0.0
+updated_at: "2026-12-18T00:11:46.921Z"
+version: WzE5MSwxXQ==
+---
+excludedObjects: []
+excludedObjectsCount: 0
+exportedCount: 1
+missingRefCount: 0
+missingReferences: []

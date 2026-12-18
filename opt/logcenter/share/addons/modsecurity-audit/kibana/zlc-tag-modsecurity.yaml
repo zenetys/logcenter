@@ -1,0 +1,19 @@
+attributes:
+  color: '#58d2c3'
+  description: ""
+  name: modsecurity
+coreMigrationVersion: 8.8.0
+created_at: "2026-12-17T17:20:01.739Z"
+id: 42649e7d-23ff-4895-b44e-d5eb40b41bae
+managed: false
+references: []
+type: tag
+typeMigrationVersion: 8.0.0
+updated_at: "2026-12-17T17:20:01.739Z"
+version: WzEyNTIsMV0=
+---
+excludedObjects: []
+excludedObjectsCount: 0
+exportedCount: 1
+missingRefCount: 0
+missingReferences: []
