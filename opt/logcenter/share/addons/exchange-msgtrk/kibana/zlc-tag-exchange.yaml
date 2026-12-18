@@ -1,0 +1,19 @@
+attributes:
+  color: '#FCD883'
+  description: ""
+  name: exchange
+coreMigrationVersion: 8.8.0
+created_at: "2026-12-18T16:44:04.875Z"
+id: 1e55cf64-eed7-4b42-92dd-84a115d509b4
+managed: false
+references: []
+type: tag
+typeMigrationVersion: 8.0.0
+updated_at: "2026-12-18T16:44:04.875Z"
+version: WzE3MDksMV0=
+---
+excludedObjects: []
+excludedObjectsCount: 0
+exportedCount: 1
+missingRefCount: 0
+missingReferences: []
