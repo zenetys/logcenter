@@ -1,0 +1,67 @@
+attributes:
+  description: ""
+  tabs:
+    - attributes:
+        breakdownField: ""
+        chartInterval: auto
+        columns:
+          - exchange.msgtrk.source
+          - email.subject
+          - email.sender.address
+          - exchange.msgtrk.recipient_count
+          - email.to.address
+          - exchange.msgtrk.connector_id
+          - exchange.msgtrk.server_hostname
+        grid:
+          columns:
+            '@timestamp':
+              width: 226
+            email.sender.address:
+              width: 236
+            exchange.msgtrk.connector_id:
+              width: 274
+            exchange.msgtrk.recipient_count:
+              width: 58
+            exchange.msgtrk.server_hostname:
+              width: 252
+            exchange.msgtrk.source:
+              width: 95
+        headerRowHeight: 1
+        hideChart: false
+        hideTable: false
+        isTextBasedQuery: false
+        kibanaSavedObjectMeta:
+          searchSourceJSON: '{"query":{"query":"","language":"kuery"},"filter":[],"indexRefName":"tab_99ce616e-dbb5-4e96-9486-ccb8d626af7a.kibanaSavedObjectMeta.searchSourceJSON.index"}'
+        rowHeight: -1
+        sort:
+          - - '@timestamp'
+            - desc
+        timeRestore: false
+        usesAdHocDataView: false
+      id: 99ce616e-dbb5-4e96-9486-ccb8d626af7a
+      label: Untitled
+  title: Listing exchange msgtrk
+coreMigrationVersion: 8.8.0
+created_at: "2026-12-18T16:44:07.183Z"
+id: ca6f8437-5feb-417c-b335-250fee0450e4
+managed: false
+references:
+  - id: 1f2d0c43-d184-4dc6-96d8-daa6ef5c68a8
+    name: tab_99ce616e-dbb5-4e96-9486-ccb8d626af7a.kibanaSavedObjectMeta.searchSourceJSON.index
+    type: index-pattern
+  - id: 92d6769a-8406-4839-9a2e-53fbe69d05e6
+    name: tag-ref-92d6769a-8406-4839-9a2e-53fbe69d05e6
+    type: tag
+  - id: 1e55cf64-eed7-4b42-92dd-84a115d509b4
+    name: tag-ref-1e55cf64-eed7-4b42-92dd-84a115d509b4
+    type: tag
+type: search
+typeMigrationVersion: 10.18.0
+updated_at: "2026-12-18T16:44:07.183Z"
+version: WzIxMywxXQ==
+---
+excludedObjects: []
+excludedObjectsCount: 0
+exportedCount: 1
+missingRefCount: 0
+missingReferences: []
