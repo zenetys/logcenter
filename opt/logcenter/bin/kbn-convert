@@ -1,0 +1,408 @@
+#!/bin/bash
+
+PROGNAME=${0##*/}
+
+function exit_usage() {
+    local status=${1:-0}
+    [[ $status != 0 ]] && exec >&2
+    echo "\
+Usage: $PROGNAME [OPTION...] [FILE-NDJSON]
+Convert a kibana saved objects ndjson export for import on a newer kibana.
+
+Available options:
+    --remap-id ID,NEW-ID        Replace ID with NEW-ID everywhere, repeatable
+    --unlink TYPE               Unlink dashboard panels of TYPE from the
+                                library, TYPE is viz, map or search,
+                                repeatable
+    --field-types FILE          Field types for Lens columns, from an ES
+                                _field_caps or a kibana data view API
+                                response, repeatable
+    -h, --help                  Display this help
+
+Conversion:
+- with --unlink, the objects referenced by dashboard panels of that type get
+  embedded in the dashboards; visualizations are converted to Lens when the
+  type and aggregations are supported, or embedded as legacy visualizations
+  otherwise; without --unlink, panels stay linked;
+- tags and references to tags are removed;
+- IDs get replaced with --remap-id, and the objects with a remapped ID are
+  removed, they must exist on the target kibana.
+
+The input is read on stdin when FILE-NDJSON is missing or -. The result is
+written on stdout, warnings on stderr.
+
+Example:
+1) On the target, get the field types of the data view, add /s/SPACE
+   before /api when it is not in the default space:
+   kbn-curl /api/data_views/data_view/DATAVIEW-ID > fields.json
+   or the field types of the elasticsearch indices:
+   es-curl '/INDEX-PATTERN/_field_caps?fields=*&filter_path=fields.*.*.type' \\
+       > fields.json
+2) Convert the export, then import the result on the target:
+   $PROGNAME --field-types fields.json --remap-id OLD-ID,NEW-ID \\
+       --unlink viz export.ndjson > converted.ndjson
+"
+    exit "$status"
+}
+
+function fatal() {
+    echo "$PROGNAME: $*" >&2
+    exit 1
+}
+
+JQ_PROGRAM='
+def warn($msg): (("\($progname): \($msg)\n") | stderr) as $_ | .;
+
+# Saved object types of the panels to unlink, from the --unlink types.
+def unlink_types:
+    [$unlink | splits(" ") | select(. != "") |
+        {viz: ["visualization", "lens"], map: ["map"], search: ["search"]}[.][]];
+
+def parse_json: if type == "string" then fromjson else . end;
+
+def remap_pairs:
+    [range(0; $ARGS.positional | length; 2) as $i |
+        {from: $ARGS.positional[$i], to: $ARGS.positional[$i + 1]}];
+
+# Plain substitution in every string, like sed s,ID,NEW-ID,g on the
+# ndjson, so IDs inside JSON encoded strings get replaced too.
+def apply_remap($pairs):
+    if ($pairs | length) == 0 then .
+    else walk(if type == "string"
+        then reduce $pairs[] as $p (.; gsub($p.from; $p.to))
+        else . end)
+    end;
+
+def es_to_kbn_type:
+    if IN("long", "integer", "short", "byte", "double", "float",
+          "half_float", "scaled_float", "unsigned_long", "token_count")
+        then "number"
+    elif IN("date", "date_nanos") then "date"
+    elif IN("ip", "boolean") then .
+    else "string" end;
+
+def field_types:
+    [$ftypes[] |
+        if .data_view then .data_view.fields | map_values(.type)
+        elif .fields then .fields | map_values(
+            keys_unsorted | map(select(. != "unmapped")) |
+            (.[0] // "keyword") | es_to_kbn_type)
+        else error("unsupported --field-types document") end
+    ] | add // {};
+
+def ref_id($refs; $name): first($refs[] | select(.name == $name) | .id) // null;
+
+def dedup: reduce .[] as $r ([]; if any(.[]; . == $r) then . else . + [$r] end);
+
+# Lens conversion of legacy aggregation based visualizations. Anything not
+# handled raises an error, the caller falls back to a legacy embedding.
+
+def col_id($agg): "col-\($agg.id)";
+
+def field_type($ft; $field):
+    $ft[$field] // (null | warn("no type for field \($field), assuming string") | "string");
+
+def custom_label($agg):
+    if ($agg.params.customLabel // "") != "" then {label: $agg.params.customLabel, customLabel: true}
+    else {} end;
+
+# Lens operation and default label, legacy label, formula function.
+def metric_op($agg):
+    ($agg.params.field // null) as $f |
+    {count: ["count", "Count of records", "Count", "count()"],
+     sum: ["sum", "Sum of \($f)", "Sum of \($f)", "sum(\($f))"],
+     avg: ["average", "Average of \($f)", "Average \($f)", "average(\($f))"],
+     min: ["min", "Minimum of \($f)", "Min \($f)", "min(\($f))"],
+     max: ["max", "Maximum of \($f)", "Max \($f)", "max(\($f))"],
+     median: ["median", "Median of \($f)", "Median \($f)", "median(\($f))"],
+     cardinality: ["unique_count", "Unique count of \($f)", "Unique count of \($f)",
+        "unique_count(\($f))"]
+    }[$agg.type] // error("metric aggregation \($agg.type)") |
+    {op: .[0], label: .[1], legacy_label: .[2], formula: .[3],
+     field: (if $agg.type == "count" then "___records___" else $f end)};
+
+def metric_column($agg; $ft):
+    metric_op($agg) as $m |
+    {label: $m.label,
+     dataType: (if IN($m.op; "min", "max") and $ft[$m.field] == "date" then "date"
+        else "number" end),
+     operationType: $m.op, isBucketed: false, scale: "ratio", sourceField: $m.field} +
+    (if IN($m.op; "count", "sum", "unique_count") then {params: {emptyAsNull: true}}
+        else {} end) +
+    custom_label($agg);
+
+# Percentage of the column total, as legacy tables do with percentageCol,
+# built like the formula columns Lens saves: count()/overall_sum(count()).
+def percent_columns($agg; $ft):
+    metric_op($agg) as $m |
+    (col_id($agg) + "-pct") as $id |
+    "\($m.formula)/overall_sum(\($m.formula))" as $formula |
+    (metric_column($agg; $ft) | del(.customLabel) |
+        .label = "Part of %" | .customLabel = true |
+        if .params then .params.emptyAsNull = false else . end) as $part |
+    [{key: $id, value: {label: "%", dataType: "number", operationType: "formula",
+        isBucketed: false, scale: "ratio",
+        params: {formula: $formula, isFormulaBroken: false,
+            format: {id: "percent", params: {decimals: 1}}},
+        references: ["\($id)X3"], customLabel: true}},
+     {key: "\($id)X0", value: $part},
+     {key: "\($id)X1", value: $part},
+     {key: "\($id)X2", value: {label: "Part of %", dataType: "number",
+        operationType: "overall_sum", isBucketed: false, scale: "ratio",
+        references: ["\($id)X1"], customLabel: true}},
+     {key: "\($id)X3", value: {label: "Part of %", dataType: "number",
+        operationType: "math", isBucketed: false, scale: "ratio",
+        params: {tinymathAst: {type: "function", name: "divide",
+            args: ["\($id)X0", "\($id)X2"],
+            location: {min: 0, max: ($formula | length)}, text: $formula}},
+        references: ["\($id)X0", "\($id)X2"], customLabel: true}}];
+
+def include_list($v): if $v == null or $v == "" then [] elif ($v | type) == "string" then [$v] else $v end;
+
+def interval($p):
+    if $p.interval == "custom" then $p.customInterval
+    elif ($p.interval | test("^[a-zA-Z]+$")) and $p.interval != "auto" then "1\($p.interval)"
+    else $p.interval // "auto" end;
+
+def bucket_column($agg; $metric_ids; $short_label; $ft):
+    $agg.params as $p |
+    if $agg.type == "terms" then
+        {label: (if $short_label then $p.field else "Top \($p.size) values of \($p.field)" end),
+         dataType: field_type($ft; $p.field), operationType: "terms", scale: "ordinal",
+         sourceField: $p.field, isBucketed: true,
+         params: {size: $p.size,
+            orderBy: (($p.orderBy // "_key") as $o |
+                if $o == "_key" then {type: "alphabetical", fallback: false}
+                elif $metric_ids | index("col-\($o)") then {type: "column", columnId: "col-\($o)"}
+                else error("terms ordered by \($o)") end),
+            orderDirection: ($p.order // "desc"),
+            otherBucket: ($p.otherBucket // false), missingBucket: ($p.missingBucket // false),
+            parentFormat: {id: "terms"},
+            include: include_list($p.include), exclude: include_list($p.exclude),
+            includeIsRegex: (($p.include | type) == "string" and ($p.includeIsRegex // true)),
+            excludeIsRegex: (($p.exclude | type) == "string" and ($p.excludeIsRegex // true)),
+            secondaryFields: []}} +
+        (if $short_label then {customLabel: true} else {} end)
+    elif $agg.type == "date_histogram" then
+        {label: $p.field, dataType: "date", operationType: "date_histogram",
+         sourceField: $p.field, isBucketed: true, scale: "interval",
+         params: {interval: interval($p), includeEmptyRows: true,
+            dropPartials: ($p.drop_partials // false)}}
+    else error("bucket aggregation \($agg.type)") end |
+    . + custom_label($agg);
+
+def xy_series_type($vs):
+    $vs.params as $p |
+    ([$p.seriesParams[]? | select(.show != false) | [.type, .mode]] | unique) as $series |
+    if ($series | length) > 1 then error("mixed series types") else . end |
+    ($series[0][0] // $vs.type) as $type |
+    ($series[0][1] // "normal") as $mode |
+    (if IN($type; "histogram", "horizontal_bar") then "bar"
+     elif IN($type; "line", "area") then $type
+     else error("series type \($type)") end) as $base |
+    (if $vs.type == "horizontal_bar" then "\($base)_horizontal" else $base end) as $base |
+    if $p.valueAxes[0].scale.mode == "percentage" and $base != "line" then "\($base)_percentage_stacked"
+    elif $mode == "stacked" and $base != "line" then "\($base)_stacked"
+    else $base end;
+
+# $vs: visState, $ss: searchSource, $refs: references of the visualization,
+# $lid: Lens layer ID. Output: Lens attributes.
+def to_lens($v; $vs; $ss; $refs; $lid; $ft):
+    if $v.attributes.savedSearchRefName then error("based on a saved search") else . end |
+    (ref_id($refs; $ss.indexRefName // "") // error("no data view")) as $index_id |
+    [$vs.aggs[] | select(.enabled != false)] as $aggs |
+    ($aggs | map(.schema) | unique - ["metric", "bucket", "segment", "group"]) as $other |
+    if ($other | length) > 0 then error("aggregation schema \($other | join(","))") else . end |
+    [$aggs[] | select(.schema == "metric")] as $metrics |
+    [$aggs[] | select(.schema != "metric")] as $buckets |
+    ($metrics | map(col_id(.))) as $metric_ids |
+    ($vs.type == "table") as $is_table |
+    [$buckets[] | {key: col_id(.), value: bucket_column(.; $metric_ids; $is_table; $ft)}] as $bucket_cols |
+    [$metrics[] | {key: col_id(.), value: metric_column(.; $ft)}] as $metric_cols |
+    $vs.params as $p |
+    (if $is_table and ($p.percentageCol // "") != "" then
+        ($p.percentageCol as $label | first($metrics[] |
+            select((.params.customLabel // "") as $cl |
+                if $cl != "" then $cl == $label else metric_op(.).legacy_label == $label end)))
+            // (null | warn("\($v.attributes.title): percentage column \($p.percentageCol) not found"))
+     else null end) as $pct_agg |
+    (if $pct_agg then percent_columns($pct_agg; $ft) else [] end) as $pct_cols |
+    ($bucket_cols + $metric_cols + $pct_cols) as $cols |
+    if $is_table then
+        if any($buckets[]; .schema != "bucket") then error("table schemas") else . end |
+        {type: "lnsDatatable",
+         viz: {layerId: $lid, layerType: "data",
+            columns: ([$bucket_cols[].key | {columnId: .}] +
+                [$metric_ids[] | {columnId: .} +
+                    if $p.showTotal then {summaryRow: ($p.totalFunc // "sum")} else {} end] +
+                [$pct_cols[0].key // empty | {columnId: .}]),
+            density: "compact"}}
+    elif $vs.type == "metric" then
+        if ($metrics | length) != 1 then error("metric with \($metrics | length) metrics")
+        elif ($buckets | length) > 1 or any($buckets[]; .schema != "group") then error("metric buckets")
+        else . end |
+        {type: "lnsMetric",
+         viz: ({layerId: $lid, layerType: "data", metricAccessor: $metric_ids[0]} +
+            if $bucket_cols[0] then {breakdownByAccessor: $bucket_cols[0].key} else {} end)}
+    elif IN($vs.type; "histogram", "horizontal_bar", "line", "area") then
+        [$buckets[] | select(.schema == "segment")] as $x |
+        [$buckets[] | select(.schema == "group")] as $split |
+        if ($x | length) > 1 or ($split | length) > 1 then error("xy buckets") else . end |
+        xy_series_type($vs) as $st |
+        {type: "lnsXY",
+         viz: {legend: {isVisible: ($p.addLegend // true), position: ($p.legendPosition // "right")},
+            valueLabels: (if $p.labels.show then "show" else "hide" end),
+            fittingFunction: "None", preferredSeriesType: $st,
+            layers: [{layerId: $lid, accessors: $metric_ids, position: "top",
+                seriesType: $st, showGridlines: false, layerType: "data"} +
+                (if $x[0] then {xAccessor: col_id($x[0])} else {} end) +
+                (if $split[0] then {splitAccessor: col_id($split[0])} else {} end)]}}
+    elif $vs.type == "pie" then
+        if ($metrics | length) != 1 then error("pie with \($metrics | length) metrics")
+        elif any($buckets[]; .schema != "segment") then error("pie buckets")
+        else . end |
+        {type: "lnsPie",
+         viz: {shape: (if $p.isDonut then "donut" else "pie" end),
+            layers: [{layerId: $lid, primaryGroups: [$bucket_cols[].key], metrics: $metric_ids,
+                numberDisplay: (if $p.labels.show == false or $p.labels.values == false then "hidden"
+                    else $p.labels.valuesFormat // "percent" end),
+                categoryDisplay: (if $p.labels.show == false then "hide" else "default" end),
+                legendDisplay: ($p.legendDisplay //
+                    if $p.addLegend == false then "hide" else "default" end),
+                nestedLegend: ($p.nestedLegend // false), layerType: "data"}]}}
+    else error("visualization type \($vs.type)") end |
+    # Filter references as Lens extracts them.
+    [($ss.filter // []) | to_entries[] |
+        .key as $i | .value |
+        if .meta.indexRefName then
+            {ref: {type: "index-pattern", name: "filter-index-pattern-\($i)",
+                id: ref_id($refs; .meta.indexRefName)},
+             filter: (.meta.indexRefName = "filter-index-pattern-\($i)")}
+        else {filter: .} end] as $filters |
+    {title: $v.attributes.title, description: ($v.attributes.description // ""),
+     visualizationType: .type, type: "lens",
+     references: ([{type: "index-pattern", id: $index_id,
+        name: "indexpattern-datasource-layer-\($lid)"}] + [$filters[].ref // empty]),
+     state: {visualization: .viz,
+        query: ($ss.query // {query: "", language: "kuery"}),
+        filters: [$filters[].filter],
+        datasourceStates: {formBased: {layers: {($lid): {
+            columns: ($cols | from_entries), columnOrder: [$cols[].key],
+            incompleteColumns: {}, sampling: 1}}}},
+        internalReferences: [], adHocDataViews: {}}};
+
+# $p: dashboard panel, $o: referenced saved object. Output: {panel, refs}
+# with refs to add to the dashboard, already prefixed with the panel index.
+# A leftover savedObjectId would make kibana handle the panel as linked.
+def embed($p; $o; $ft):
+    $p.panelIndex as $pi |
+    ($p | del(.panelRefName, .id) |
+        .embeddableConfig = ((.embeddableConfig // {}) | del(.savedObjectId, .uiState, .savedVis, .attributes))) as $base |
+    def prefixed: map(.name = "\($pi):\(.name)");
+    if $o.type == "lens" then
+        ($o.attributes + {references: $o.references}) as $attrs |
+        {panel: ($base | .embeddableConfig.attributes = $attrs), refs: ($o.references | prefixed), how: "Lens"}
+    elif IN($o.type; "map", "search") then
+        # Columns, sort or map position set on the panel stay in
+        # embeddableConfig, they take precedence over the attributes.
+        {panel: ($base | .embeddableConfig.attributes = $o.attributes),
+         refs: ($o.references | prefixed), how: $o.type}
+    else
+        ($o.attributes.visState | parse_json) as $vs |
+        ($o.attributes.kibanaSavedObjectMeta.searchSourceJSON | parse_json) as $ss |
+        (try {attrs: to_lens($o; $vs; $ss; $o.references; $pi; $ft)}
+            catch {error: .}) as $lens |
+        if $lens.attrs then
+            {panel: ($base | .type = "lens" | .embeddableConfig.attributes = $lens.attrs),
+             refs: ($lens.attrs.references | prefixed), how: "Lens"}
+        else
+            warn("\($o.attributes.title): kept as legacy visualization: \($lens.error)") |
+            {panel: ($base | .type = "visualization" | .embeddableConfig.savedVis = {
+                id: "", title: $o.attributes.title,
+                description: ($o.attributes.description // ""),
+                type: $vs.type, params: $vs.params,
+                uiState: (($o.attributes.uiStateJSON // "{}" | parse_json) *
+                    ($p.embeddableConfig.uiState // {})),
+                data: ({aggs: $vs.aggs, searchSource: $ss} +
+                    if $o.attributes.savedSearchRefName
+                    then {savedSearchRefName: $o.attributes.savedSearchRefName} else {} end)}),
+             refs: ($o.references | prefixed), how: "legacy visualization"}
+        end
+    end;
+
+def convert_dashboard($objs; $ft):
+    .references as $refs |
+    [.attributes.panelsJSON | parse_json | .[] | . as $p |
+        (if .panelRefName and IN(.type; unlink_types[]) then
+            (ref_id($refs; "\(.panelIndex):\(.panelRefName)") // ref_id($refs; .panelRefName)) as $id |
+            $objs["\(.type):\($id)"] // (null | warn("\($p.title // $p.panelIndex): \($p.type) \($id) not in the export, kept as reference"))
+         else null end) as $o |
+        if $o then embed($p; $o; $ft) + {key: "\($o.type):\($o.id)", ref_names: ["\(.panelIndex):\(.panelRefName)", .panelRefName]}
+        else {panel: $p} end
+    ] as $panels |
+    # Drop the panel reference and stale refs of embedded panels.
+    ([$panels[] | select(.key) | .panel.panelIndex]) as $embedded_pi |
+    ([$panels[] | .ref_names // empty | .[]]) as $ref_names |
+    .attributes.panelsJSON = ([$panels[].panel] | tojson) |
+    .references = ([$refs[] | select(.name as $n |
+        ($ref_names | index($n)) == null and
+        all($embedded_pi[]; . as $pi | $n | startswith("\($pi):") | not))] +
+        [$panels[].refs // empty | .[]] | dedup) |
+    {object: ., embedded: [$panels[] | select(.key) | {key, how}]};
+
+field_types as $ft |
+remap_pairs as $remap |
+[inputs | select(.type and .id) |
+    select(.id as $id | all($remap[]; .from != $id)) |
+    select(.type != "tag") |
+    .references |= map(select(.type != "tag")) |
+    apply_remap($remap)] as $all |
+($all | INDEX("\(.type):\(.id)")) as $objs |
+[$all[] | if .type == "dashboard" then convert_dashboard($objs; $ft) else {object: .} end] as $res |
+([$res[].embedded // empty | .[]]) as $embedded |
+($embedded | map(.key) | unique) as $embedded_keys |
+([$res[].object.references[]? | "\(.type):\(.id)"] | unique) as $still_referenced |
+(if $embedded != [] then null | warn("unlinked panels: " +
+    ($embedded | group_by(.how) | map("\(length) \(.[0].how)") | join(", "))) else . end) |
+$res[].object |
+select("\(.type):\(.id)" as $k | ($embedded_keys | index($k)) == null or ($still_referenced | index($k)) != null)
+'
+
+REMAP=()
+UNLINK=()
+FIELD_TYPES=()
+INPUT=-
+
+while (( $# > 0 )); do
+    case "$1" in
+        --remap-id)
+            [[ $2 =~ ^([[:alnum:]_-]+)[^[:alnum:]_-]([[:alnum:]_-]+)$ ]] ||
+                fatal "Invalid --remap-id value: $2"
+            REMAP+=( "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" )
+            shift
+            ;;
+        --unlink)
+            [[ $2 =~ ^(viz|map|search)$ ]] || fatal "Invalid --unlink value: $2"
+            UNLINK+=( "$2" )
+            shift
+            ;;
+        --field-types)
+            [[ -r $2 ]] || fatal "Cannot read field types file: $2"
+            FIELD_TYPES+=( "$2" )
+            shift
+            ;;
+        -h|--help) exit_usage 0 ;;
+        -) break ;;
+        -*) exit_usage 1 ;;
+        *) break ;;
+    esac
+    shift
+done
+
+(( $# > 1 )) && exit_usage 1
+[[ -n $1 ]] && INPUT=$1
+[[ $INPUT == - ]] && INPUT=/dev/stdin
+
+jq -n -c --arg progname "$PROGNAME" --arg unlink "${UNLINK[*]}" \
+    --slurpfile ftypes <(cat /dev/null "${FIELD_TYPES[@]}") \
+    "$JQ_PROGRAM" --args "${REMAP[@]}" < "$INPUT"
