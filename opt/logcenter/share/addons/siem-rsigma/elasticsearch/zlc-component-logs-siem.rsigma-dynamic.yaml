@@ -1,0 +1,75 @@
+version: 2
+template:
+  mappings:
+    dynamic_templates:
+
+      - siem_rsigma_keyword:
+          path_match:
+            - 'qualification.status'
+            - 'qualification.fingerprint'
+            - 'qualification.copied_from'
+            - 'qualification.investigate.verdict'
+            - 'qualification.investigate.investigator.name'
+            - 'qualification.investigate.investigator.version'
+            - 'qualification.investigate.investigator.model'
+          match_mapping_type: string
+          mapping:
+            type: keyword
+
+      - siem_rsigma_keyword_not_indexed:
+          path_match:
+            - 'qualification.archive'
+          match_mapping_type: string
+          mapping:
+            type: keyword
+            index: false
+
+      - siem_rsigma_date:
+          path_match:
+            - 'qualification.seen_at'
+            - 'qualification.started_at'
+            - 'qualification.qualified_at'
+            - 'qualification.expired_at'
+          match_mapping_type: string
+          mapping:
+            type: date
+
+      - siem_rsigma_short:
+          path_match:
+            - 'qualification.attempts'
+            - 'qualification.investigate.schema'
+            - 'qualification.investigate.verdict_rank'
+          match_mapping_type: [ string, long ]
+          mapping:
+            type: short
+
+      - siem_rsigma_text:
+          path_match:
+            - 'qualification.error'
+            - 'qualification.investigate.summary'
+          match_mapping_type: string
+          mapping:
+            type: text
+
+      - siem_rsigma_flattened:
+          path_match:
+            - 'qualification.investigate.detail'
+          match_mapping_type: object
+          mapping:
+            type: flattened
+            ignore_above: 8191
+
+      - siem_rsigma_event_flattened:
+          path_match:
+            - 'rsigma.event'
+            - 'rsigma.events'
+          match_mapping_type: object
+          mapping:
+            type: flattened
+            ignore_above: 8191
+            properties:
+              source.ip:
+                type: ip
+                ignore_malformed: true
+              user.name:
+                type: keyword
