@@ -16,6 +16,7 @@
     lua-socket \
     %{_unforced_deps_lua_zlib} \
     openssl \
+    python3-pyyaml \
     rsyslog8z \
     rsync \
     sed \

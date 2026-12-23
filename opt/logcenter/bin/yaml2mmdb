@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+
+import argparse
+import ipaddress
+import os
+import struct
+import sys
+import time
+import yaml
+
+EPILOG = """\
+The input is an object with networks (CIDR, IPv4 or IPv6) as keys:
+- any field is accepted, its type is the YAML one: string, integer, float or
+  boolean; quote a value to make it a string, for example "230" or "no";
+- quote strings containing a comma, or a colon followed by a space;
+- when networks overlap, the most specific one wins, it does not inherit the
+  fields of the others.
+
+Example:
+10.109.21.0/24: { name: Wifi Guest, latitude: 48.776514, longitude: 2.016228 }
+172.19.118.0/24: { name: "Paris, HQ", vlan: 118, guest: true }
+"""
+
+class Loader(yaml.SafeLoader):
+    pass
+
+# PyYAML silently keeps the last value of a duplicate key
+def no_duplicates(loader, node):
+    seen = set()
+    for key, _ in node.value:
+        if not isinstance(key, yaml.ScalarNode):
+            continue
+        if key.value in seen:
+            raise yaml.constructor.ConstructorError(None, None,
+                'duplicate key %s' % key.value, key.start_mark)
+        seen.add(key.value)
+    return yaml.SafeLoader.construct_mapping(loader, node, deep=True)
+
+Loader.add_constructor('tag:yaml.org,2002:map', no_duplicates)
+
+# MMDB format, https://maxmind.github.io/MaxMind-DB/
+STRING, DOUBLE, UINT16, UINT32, MAP, INT32, UINT64, ARRAY, BOOL = \
+    2, 3, 5, 6, 7, 8, 9, 11, 14
+
+def control(kind, size):
+    if size < 29:
+        low, extra = size, b''
+    elif size < 285:
+        low, extra = 29, struct.pack('>B', size - 29)
+    elif size < 65821:
+        low, extra = 30, struct.pack('>H', size - 285)
+    else:
+        raise ValueError('value too large')
+    if kind > 7:
+        return bytes([low, kind - 7]) + extra
+    return bytes([kind << 5 | low]) + extra
+
+def uint(kind, value):
+    data = value.to_bytes((value.bit_length() + 7) // 8, 'big')
+    return control(kind, len(data)) + data
+
+def encode(value):
+    if isinstance(value, bool):
+        return control(BOOL, int(value))
+    if isinstance(value, int):
+        if value < 0:
+            return control(INT32, 4) + struct.pack('>i', value)
+        if value >= 1 << 64:
+            raise ValueError('integer too large')
+        return uint(UINT32 if value < 1 << 32 else UINT64, value)
+    if isinstance(value, float):
+        return control(DOUBLE, 8) + struct.pack('>d', value)
+    if isinstance(value, str):
+        data = value.encode()
+        return control(STRING, len(data)) + data
+    if isinstance(value, list):
+        return control(ARRAY, len(value)) + b''.join(map(encode, value))
+    if isinstance(value, dict):
+        return control(MAP, len(value)) + b''.join(
+            encode(str(k)) + encode(v) for k, v in value.items())
+    raise ValueError('unsupported value %r' % (value,))
+
+IPV4 = '0' * 96
+# IPv6 ranges that embed an IPv4 address, aliased to the IPv4 networks as in
+# GeoLite2 files: IPv4-mapped ::ffff:0:0/96, 6to4 2002::/16, Teredo 2001::/32
+IPV4_ALIASES = ('0' * 80 + '1' * 16, format(0x2002, '016b'),
+                format(0x20010000, '032b'))
+
+class Data(int):
+    # offset in the data section, as opposed to a node number
+    pass
+
+def build(networks, db_type):
+    entries, seen = [], set()
+    for cidr, fields in networks.items():
+        try:
+            net = ipaddress.ip_network(str(cidr))
+            bits = format(int(net.network_address), '0%db' % net.max_prefixlen)
+            if net.version == 4:
+                bits = IPV4 + bits
+            length = net.prefixlen + (96 if net.version == 4 else 0)
+            if length == 0:
+                raise ValueError('::/0 is not supported')
+            if bits[:length].startswith(IPV4_ALIASES):
+                raise ValueError('reserved for IPv4, use the IPv4 notation')
+            if bits[:length] in seen:
+                raise ValueError('network given twice')
+            seen.add(bits[:length])
+            if not isinstance(fields, dict):
+                raise ValueError('expected an object')
+            entries.append((bits[:length], encode(fields)))
+        except (ValueError, TypeError, OverflowError, struct.error) as e:
+            sys.exit('%s: %s' % (cidr, e))
+
+    # shortest prefixes first, so that the most specific network wins
+    entries.sort(key=lambda e: len(e[0]))
+    nodes, data, offsets = [[None, None]], bytearray(), {}
+
+    def walk(bits):
+        node = nodes[0]
+        for bit in map(int, bits[:-1]):
+            if node[bit] is None or isinstance(node[bit], Data):
+                nodes.append([node[bit], node[bit]])
+                node[bit] = len(nodes) - 1
+            node = nodes[node[bit]]
+        return node, int(bits[-1])
+
+    for bits, blob in entries:
+        if blob not in offsets:
+            offsets[blob] = Data(len(data))
+            data += blob
+        node, bit = walk(bits)
+        node[bit] = offsets[blob]
+
+    node, bit = walk(IPV4)
+    ipv4 = node[bit]
+    for alias in IPV4_ALIASES:
+        node, bit = walk(alias)
+        node[bit] = ipv4
+
+    count = len(nodes)
+    def pointer(slot):
+        if slot is None:
+            return count
+        return count + 16 + slot if isinstance(slot, Data) else slot
+    tree = b''.join(struct.pack('>II', *map(pointer, n)) for n in nodes)
+
+    meta = (('node_count', uint(UINT32, count)),
+            ('record_size', uint(UINT16, 32)),
+            ('ip_version', uint(UINT16, 6)),
+            ('database_type', encode(db_type)),
+            ('languages', encode([])),
+            ('binary_format_major_version', uint(UINT16, 2)),
+            ('binary_format_minor_version', uint(UINT16, 0)),
+            ('build_epoch', uint(UINT64, int(time.time()))),
+            ('description', encode({'en': db_type})))
+    return (tree + bytes(16) + data + b'\xab\xcd\xefMaxMind.com' +
+            control(MAP, len(meta)) +
+            b''.join(encode(k) + v for k, v in meta))
+
+def main():
+    parser = argparse.ArgumentParser(
+        usage='%(prog)s [OPTION...] FILE-YAML FILE-MMDB',
+        description='Build a MMDB file from a YAML file.',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=EPILOG)
+    parser.add_argument('-t', '--type', default='Custom',
+        help='database type in the metadata, default %(default)s')
+    parser.add_argument('input', help=argparse.SUPPRESS)
+    parser.add_argument('output', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    try:
+        with open(args.input, encoding='utf-8') as f:
+            networks = yaml.load(f, Loader)
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        sys.exit('%s: %s' % (args.input, e))
+    if not isinstance(networks, dict):
+        sys.exit('%s: expected an object with networks as keys' % args.input)
+    db = build(networks, args.type)
+
+    # programs may have the current file mapped in memory, replace it
+    # instead of writing into it
+    tmp = args.output + '.tmp'
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(db)
+        os.replace(tmp, args.output)
+    except OSError as e:
+        sys.exit(str(e))
+
+if __name__ == '__main__':
+    main()
